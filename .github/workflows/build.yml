@@ -460,6 +460,322 @@ jobs:
           grep -n "myGramApplyVisual" submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoData.swift
           grep -n "myGramFakePhoneDisplay" submodules/PhoneNumberFormat/Sources/PhoneNumbers.swift
 
+      - name: MyGram gifts (local visual system)
+        run: |
+          cd /Users/Shared/telegram-ios
+          python3 - <<'EOF'
+          def patch(s, old, new, count=1):
+              if s.count(old) != count:
+                  raise SystemExit("anchor not found: " + old[:80])
+              return s.replace(old, new)
+
+          # 1) TelegramCore: local gifts store (only on this device)
+          p = "submodules/TelegramCore/Sources/TelegramEngine/Peers/Peer.swift"
+          s = open(p, encoding="utf-8").read()
+          if "public func myGramVisualNotify()" not in s:
+              raise SystemExit("Visual profile step must run first")
+          s += r'''
+
+          public struct MyGramGiftItem: Codable, Equatable {
+              public var id: String
+              public var title: String
+              public var slug: String
+              public var emoji: String
+              public var number: Int
+              public var starsValue: Int64
+              public var backdropTopHex: String
+              public var backdropBottomHex: String
+              public var patternName: String
+              public var senderName: String
+              public var messageText: String
+              public var timestamp: Int32
+              public var isPinned: Bool
+              public var isUpgraded: Bool
+              public var showInMiniProfile: Bool
+
+              public init(
+                  id: String = UUID().uuidString,
+                  title: String,
+                  slug: String = "",
+                  emoji: String = "🎁",
+                  number: Int = 1,
+                  starsValue: Int64 = 100,
+                  backdropTopHex: String = "#5B3DF5",
+                  backdropBottomHex: String = "#22164A",
+                  patternName: String = "Sparkles",
+                  senderName: String = "Анонимно",
+                  messageText: String = "",
+                  timestamp: Int32 = Int32(Date().timeIntervalSince1970),
+                  isPinned: Bool = false,
+                  isUpgraded: Bool = true,
+                  showInMiniProfile: Bool = true
+              ) {
+                  self.id = id
+                  self.title = title
+                  self.slug = slug
+                  self.emoji = emoji
+                  self.number = number
+                  self.starsValue = starsValue
+                  self.backdropTopHex = backdropTopHex
+                  self.backdropBottomHex = backdropBottomHex
+                  self.patternName = patternName
+                  self.senderName = senderName
+                  self.messageText = messageText
+                  self.timestamp = timestamp
+                  self.isPinned = isPinned
+                  self.isUpgraded = isUpgraded
+                  self.showInMiniProfile = showInMiniProfile
+              }
+          }
+
+          public struct MyGramCatalogGift: Codable, Equatable {
+              public var id: Int64
+              public var title: String
+              public var emoji: String
+              public var stars: Int64
+              public var isLimited: Bool
+
+              public init(id: Int64, title: String, emoji: String, stars: Int64, isLimited: Bool) {
+                  self.id = id
+                  self.title = title
+                  self.emoji = emoji
+                  self.stars = stars
+                  self.isLimited = isLimited
+              }
+          }
+
+          public struct MyGramTransferredGiftEvent: Codable, Equatable {
+              public var id: String
+              public var peerId: Int64
+              public var gift: MyGramGiftItem
+              public var timestamp: Int32
+
+              public init(id: String, peerId: Int64, gift: MyGramGiftItem, timestamp: Int32) {
+                  self.id = id
+                  self.peerId = peerId
+                  self.gift = gift
+                  self.timestamp = timestamp
+              }
+          }
+
+          public final class MyGramGiftsStore: @unchecked Sendable {
+              public static let shared = MyGramGiftsStore()
+              private let lock = NSLock()
+              private let ownedKey = "MyGramOwnedGiftsV1"
+              private let catalogKey = "MyGramCatalogGiftsV1"
+              private let transfersKey = "MyGramTransferredGiftsV1"
+
+              private init() {
+              }
+
+              private func loadOwned() -> [MyGramGiftItem] {
+                  guard let data = UserDefaults.standard.data(forKey: self.ownedKey), let items = try? JSONDecoder().decode([MyGramGiftItem].self, from: data) else {
+                      return []
+                  }
+                  return items
+              }
+
+              private func saveOwned(_ items: [MyGramGiftItem]) {
+                  if let data = try? JSONEncoder().encode(items) {
+                      UserDefaults.standard.set(data, forKey: self.ownedKey)
+                  }
+              }
+
+              private func loadTransfers() -> [MyGramTransferredGiftEvent] {
+                  guard let data = UserDefaults.standard.data(forKey: self.transfersKey), let items = try? JSONDecoder().decode([MyGramTransferredGiftEvent].self, from: data) else {
+                      return []
+                  }
+                  return items
+              }
+
+              public func ownedGifts() -> [MyGramGiftItem] {
+                  self.lock.lock()
+                  let items = self.loadOwned()
+                  self.lock.unlock()
+                  return items.sorted { lhs, rhs in
+                      if lhs.isPinned != rhs.isPinned {
+                          return lhs.isPinned
+                      }
+                      return lhs.timestamp > rhs.timestamp
+                  }
+              }
+
+              public func addGift(_ item: MyGramGiftItem) {
+                  self.lock.lock()
+                  var current = self.loadOwned()
+                  current.insert(item, at: 0)
+                  self.saveOwned(current)
+                  self.lock.unlock()
+                  myGramVisualNotify()
+              }
+
+              public func updateGift(_ item: MyGramGiftItem) {
+                  self.lock.lock()
+                  var current = self.loadOwned()
+                  if let index = current.firstIndex(where: { $0.id == item.id }) {
+                      current[index] = item
+                      self.saveOwned(current)
+                  }
+                  self.lock.unlock()
+                  myGramVisualNotify()
+              }
+
+              @discardableResult
+              public func removeGift(id: String) -> MyGramGiftItem? {
+                  self.lock.lock()
+                  var current = self.loadOwned()
+                  var removed: MyGramGiftItem?
+                  if let index = current.firstIndex(where: { $0.id == id }) {
+                      removed = current.remove(at: index)
+                      self.saveOwned(current)
+                  }
+                  self.lock.unlock()
+                  myGramVisualNotify()
+                  return removed
+              }
+
+              public func sellGift(id: String) {
+                  guard let removed = self.removeGift(id: id) else {
+                      return
+                  }
+                  let d = UserDefaults.standard
+                  let currentStars = Int64(myGramDigits(d.string(forKey: "MyGramFakeStars"))) ?? 0
+                  d.set("\(currentStars + removed.starsValue)", forKey: "MyGramFakeStars")
+                  myGramVisualNotify()
+              }
+
+              public func upgradeGift(id: String) {
+                  self.lock.lock()
+                  var current = self.loadOwned()
+                  if let index = current.firstIndex(where: { $0.id == id }) {
+                      current[index].isUpgraded = true
+                      if current[index].number <= 0 {
+                          current[index].number = Int.random(in: 1 ... 9999)
+                      }
+                      if current[index].backdropTopHex == "#5B3DF5" {
+                          current[index].backdropTopHex = "#FFB703"
+                          current[index].backdropBottomHex = "#7A288A"
+                      }
+                      self.saveOwned(current)
+                  }
+                  self.lock.unlock()
+                  myGramVisualNotify()
+              }
+
+              public func craftGifts(ids: [String]) {
+                  if ids.count < 2 {
+                      return
+                  }
+                  var craftedBase: MyGramGiftItem?
+                  var totalStars: Int64 = 0
+                  for id in ids {
+                      if let removed = self.removeGift(id: id) {
+                          if craftedBase == nil {
+                              craftedBase = removed
+                          }
+                          totalStars += removed.starsValue
+                      }
+                  }
+                  guard let base = craftedBase else {
+                      return
+                  }
+                  let crafted = MyGramGiftItem(
+                      title: base.title + " (Crafted)",
+                      slug: base.slug,
+                      emoji: base.emoji,
+                      number: Int.random(in: 1 ... 500),
+                      starsValue: max(totalStars, 250),
+                      backdropTopHex: "#FF4D8D",
+                      backdropBottomHex: "#2B1055",
+                      patternName: "Starburst",
+                      senderName: base.senderName,
+                      messageText: base.messageText,
+                      isPinned: true,
+                      isUpgraded: true,
+                      showInMiniProfile: true
+                  )
+                  self.addGift(crafted)
+              }
+
+              public func transferGiftLocal(id: String, toPeerId: Int64) {
+                  guard let removed = self.removeGift(id: id) else {
+                      return
+                  }
+                  self.lock.lock()
+                  var events = self.loadTransfers()
+                  events.append(MyGramTransferredGiftEvent(id: UUID().uuidString, peerId: toPeerId, gift: removed, timestamp: Int32(Date().timeIntervalSince1970)))
+                  if let data = try? JSONEncoder().encode(events) {
+                      UserDefaults.standard.set(data, forKey: self.transfersKey)
+                  }
+                  self.lock.unlock()
+                  myGramVisualNotify()
+              }
+
+              public func transferredGifts(forPeerId peerId: Int64) -> [MyGramTransferredGiftEvent] {
+                  self.lock.lock()
+                  let events = self.loadTransfers()
+                  self.lock.unlock()
+                  return events.filter { $0.peerId == peerId }
+              }
+
+              public func cacheCatalog(_ items: [MyGramCatalogGift]) {
+                  if items.isEmpty {
+                      return
+                  }
+                  self.lock.lock()
+                  var byId: [Int64: MyGramCatalogGift] = [:]
+                  if let data = UserDefaults.standard.data(forKey: self.catalogKey), let existing = try? JSONDecoder().decode([MyGramCatalogGift].self, from: data) {
+                      for item in existing {
+                          byId[item.id] = item
+                      }
+                  }
+                  for item in items {
+                      byId[item.id] = item
+                  }
+                  let merged = Array(byId.values).sorted { $0.title < $1.title }
+                  if let encoded = try? JSONEncoder().encode(merged) {
+                      UserDefaults.standard.set(encoded, forKey: self.catalogKey)
+                  }
+                  self.lock.unlock()
+              }
+
+              public func catalogGifts() -> [MyGramCatalogGift] {
+                  self.lock.lock()
+                  defer {
+                      self.lock.unlock()
+                  }
+                  guard let data = UserDefaults.standard.data(forKey: self.catalogKey), let items = try? JSONDecoder().decode([MyGramCatalogGift].self, from: data) else {
+                      return []
+                  }
+                  return items
+              }
+          }
+
+          func myGramCatalogFromStarGifts(_ gifts: [StarGift]) -> [MyGramCatalogGift] {
+              return gifts.map { gift -> MyGramCatalogGift in
+                  switch gift {
+                  case let .generic(item):
+                      return MyGramCatalogGift(id: item.id, title: item.title ?? "Gift", emoji: "🎁", stars: item.price, isLimited: item.availability != nil)
+                  case let .unique(item):
+                      return MyGramCatalogGift(id: item.id, title: item.title, emoji: "✨", stars: 0, isLimited: true)
+                  }
+              }
+          }
+          '''
+          open(p, "w", encoding="utf-8").write(s)
+          print("patched gifts store")
+
+          # 2) Save Telegram's gift catalog locally every time it is fetched
+          p = "submodules/TelegramCore/Sources/TelegramEngine/Payments/StarGifts.swift"
+          s = open(p, encoding="utf-8").read()
+          old = "                    let starGiftsLists = StarGiftsList(items: gifts.compactMap { StarGift(apiStarGift: $0) }, hashValue: hash)\n"
+          s = patch(s, old, old + "                    MyGramGiftsStore.shared.cacheCatalog(myGramCatalogFromStarGifts(starGiftsLists.items)) // MyGram gifts\n")
+          open(p, "w", encoding="utf-8").write(s)
+          print("patched gifts catalog")
+          EOF
+          grep -n "MyGramGiftsStore" submodules/TelegramCore/Sources/TelegramEngine/Peers/Peer.swift | head -3
+          grep -n "MyGram gifts" submodules/TelegramCore/Sources/TelegramEngine/Payments/StarGifts.swift
+
       - name: MyGram settings tab
         run: |
           cd /Users/Shared/telegram-ios
