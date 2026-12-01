@@ -990,6 +990,280 @@ jobs:
           grep -n "myGram" submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift | head
           ls -la submodules/SettingsUI/Sources/MyGramSettingsController.swift
 
+      - name: MyGram gifts UI (add gifts in MyGram settings)
+        run: |
+          cd /Users/Shared/telegram-ios
+          python3 - <<'EOF'
+          p = "submodules/SettingsUI/Sources/MyGramSettingsController.swift"
+          s = open(p, encoding="utf-8").read()
+          if "MyGramGiftsStore" in s:
+              raise SystemExit("gifts UI already patched")
+
+          def patch(old, new):
+              global s
+              if s.count(old) != 1:
+                  raise SystemExit("anchor not found: " + old[:80])
+              s = s.replace(old, new)
+
+          # 1) New row kinds: action button and gift row
+          patch("    case option\n}\n", "    case option\n    case action\n    case gift\n}\n")
+
+          # 2) How these rows look and what they do
+          patch("        case .info:\n",
+          "        case .action:\n"
+          "            let action = key\n"
+          "            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: self.title, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {\n"
+          "                myGramGiftAction(action, arguments)\n"
+          "            })\n"
+          "        case .gift:\n"
+          "            let giftId = key\n"
+          "            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: self.title, kind: .neutral, alignment: .natural, sectionId: self.section, style: .blocks, action: {\n"
+          "                myGramShowGiftMenu(giftId, arguments)\n"
+          "            })\n"
+          "        case .info:\n")
+
+          # 3) Gifts section in the list
+          patch("    return entries\n",
+          r'''    func action(_ section: Int32, _ id: Int32, _ title: String, _ key: String) {
+                  entries.append(MyGramEntry(kind: .action, sectionValue: section, id: id, title: title, key: key, text: "", flag: false, isNumber: false))
+              }
+              let gifts = MyGramGiftsStore.shared.ownedGifts()
+              header(6, 60, "ДОБАВИТЬ ПОДАРОК (ВИДНО ТОЛЬКО ТЕБЕ)")
+              input(6, 61, "Название", "MyGramGiftDraftTitle")
+              input(6, 62, "Эмодзи", "MyGramGiftDraftEmoji")
+              input(6, 63, "Номер", "MyGramGiftDraftNumber", true)
+              input(6, 64, "Цена ⭐", "MyGramGiftDraftStars", true)
+              input(6, 65, "От кого", "MyGramGiftDraftSender")
+              action(6, 66, "➕ Добавить подарок", "add")
+              action(6, 67, "🎲 Случайный из каталога Telegram", "random")
+              if gifts.count >= 2 {
+                  action(6, 68, "🛠 Скрафтить 2 верхних подарка", "craft")
+              }
+              info(6, 69, "Пустые поля заполнятся сами: «Подарок», 🎁, случайный номер, 100 ⭐, «Анонимно». Нажми на подарок ниже, чтобы улучшить, закрепить, продать или удалить. Продажа добавляет звёзды в поле «Звёзды» выше.")
+              header(7, 70, "МОИ ПОДАРКИ (\(gifts.count))")
+              if gifts.isEmpty {
+                  info(7, 71, "Пока пусто.")
+              }
+              for (index, gift) in gifts.enumerated() {
+                  entries.append(MyGramEntry(kind: .gift, sectionValue: 7, id: 100 + Int32(index), title: myGramGiftTitle(gift), key: gift.id, text: "", flag: gift.isPinned, isNumber: false))
+              }
+              return entries
+          ''')
+
+          # 4) Remember the screen so we can show menus over it
+          patch("    let controller = ItemListController(context: context, state: signal)\n",
+          "    let controller = ItemListController(context: context, state: signal)\n    MyGramGiftsUI.shared.controller = controller\n")
+
+          # 5) Helpers
+          s += r'''
+
+          private final class MyGramGiftsUI: @unchecked Sendable {
+              static let shared = MyGramGiftsUI()
+              weak var controller: ViewController?
+          }
+
+          private func myGramOnlyDigits(_ string: String?) -> String {
+              return (string ?? "").filter { "0123456789".contains($0) }
+          }
+
+          private func myGramGiftTitle(_ gift: MyGramGiftItem) -> String {
+              var result = gift.emoji + " " + gift.title
+              if gift.isUpgraded && gift.number > 0 {
+                  result += " #\(gift.number)"
+              }
+              result += " · \(gift.starsValue) ⭐"
+              if gift.isPinned {
+                  result = "📌 " + result
+              }
+              return result
+          }
+
+          private func myGramPresent(_ arguments: Any, title: String?, text: String, actions: [TextAlertAction]) {
+              guard let context = arguments as? AccountContext, let controller = MyGramGiftsUI.shared.controller else {
+                  return
+              }
+              let alert = textAlertController(context: context, title: title, text: text, actions: actions, actionLayout: .vertical)
+              controller.present(alert, in: .window(.root))
+          }
+
+          private func myGramGiftAction(_ action: String, _ arguments: Any) {
+              let d = UserDefaults.standard
+              let store = MyGramGiftsStore.shared
+              switch action {
+              case "add":
+                  let title = (d.string(forKey: "MyGramGiftDraftTitle") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                  let emoji = (d.string(forKey: "MyGramGiftDraftEmoji") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                  let sender = (d.string(forKey: "MyGramGiftDraftSender") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                  let number = Int(myGramOnlyDigits(d.string(forKey: "MyGramGiftDraftNumber"))) ?? Int.random(in: 1 ... 9999)
+                  let stars = Int64(myGramOnlyDigits(d.string(forKey: "MyGramGiftDraftStars"))) ?? 100
+                  let gift = MyGramGiftItem(title: title.isEmpty ? "Подарок" : title, emoji: emoji.isEmpty ? "🎁" : emoji, number: number, starsValue: stars, senderName: sender.isEmpty ? "Анонимно" : sender)
+                  for key in ["MyGramGiftDraftTitle", "MyGramGiftDraftEmoji", "MyGramGiftDraftNumber", "MyGramGiftDraftStars", "MyGramGiftDraftSender"] {
+                      d.removeObject(forKey: key)
+                  }
+                  store.addGift(gift)
+              case "random":
+                  guard let item = store.catalogGifts().randomElement() else {
+                      myGramPresent(arguments, title: "Каталог пуст", text: "Открой в Telegram экран отправки подарка (любой чат → 🎁) один раз, чтобы каталог загрузился, и попробуй снова.", actions: [TextAlertAction(type: .defaultAction, title: "OK", action: {})])
+                      return
+                  }
+                  store.addGift(MyGramGiftItem(title: item.title, slug: "catalog:\(item.id)", emoji: item.emoji, number: Int.random(in: 1 ... 9999), starsValue: max(item.stars, 1)))
+              case "craft":
+                  let ids = Array(store.ownedGifts().prefix(2).map { $0.id })
+                  store.craftGifts(ids: ids)
+              default:
+                  break
+              }
+          }
+
+          private func myGramShowGiftMenu(_ giftId: String, _ arguments: Any) {
+              let store = MyGramGiftsStore.shared
+              guard let gift = store.ownedGifts().first(where: { $0.id == giftId }) else {
+                  return
+              }
+              var actions: [TextAlertAction] = []
+              if !gift.isUpgraded {
+                  actions.append(TextAlertAction(type: .genericAction, title: "✨ Улучшить", action: {
+                      store.upgradeGift(id: giftId)
+                  }))
+              }
+              actions.append(TextAlertAction(type: .genericAction, title: gift.isPinned ? "Открепить" : "📌 Закрепить", action: {
+                  var updated = gift
+                  updated.isPinned = !gift.isPinned
+                  store.updateGift(updated)
+              }))
+              actions.append(TextAlertAction(type: .genericAction, title: "Продать за \(gift.starsValue) ⭐", action: {
+                  store.sellGift(id: giftId)
+              }))
+              actions.append(TextAlertAction(type: .destructiveAction, title: "Удалить", action: {
+                  let _ = store.removeGift(id: giftId)
+              }))
+              actions.append(TextAlertAction(type: .defaultAction, title: "Отмена", action: {}))
+              myGramPresent(arguments, title: myGramGiftTitle(gift), text: "От: \(gift.senderName)", actions: actions)
+          }
+          '''
+          open(p, "w", encoding="utf-8").write(s)
+          print("patched gifts UI")
+          EOF
+          grep -n "myGramGiftAction\|MyGramGiftsUI" submodules/SettingsUI/Sources/MyGramSettingsController.swift | head
+      - name: MyGram gifts in profile
+        run: |
+          cd /Users/Shared/telegram-ios
+          python3 - <<'EOF'
+          def patch(p, old, new):
+              s = open(p, encoding="utf-8").read()
+              if s.count(old) != 1:
+                  raise SystemExit("anchor not found in " + p + ": " + old[:80])
+              s = s.replace(old, new)
+              open(p, "w", encoding="utf-8").write(s)
+              print("patched", p)
+
+          # 1) Profile gifts list: add local gifts on top (only own profile)
+          p = "submodules/TelegramCore/Sources/TelegramEngine/Payments/StarGifts.swift"
+          patch(p, "private final class ProfileGiftsContextImpl {\n",
+              "private final class ProfileGiftsContextImpl {\n"
+              "    fileprivate let myGramDisposable = MetaDisposable()\n"
+              "    fileprivate var myGramCatalog: [StarGift] = []\n")
+          patch(p, "        self.collectionId = collectionId\n        self.sorting = sorting\n        self.filter = filter\n        self.limit = limit\n        \n        self.loadMore()\n",
+              "        self.collectionId = collectionId\n        self.sorting = sorting\n        self.filter = filter\n        self.limit = limit\n        \n"
+              "        if peerId == account.peerId && collectionId == nil {\n"
+              "            self.myGramDisposable.set((combineLatest(_internal_cachedStarGifts(postbox: account.postbox), myGramVisualUpdates()) |> deliverOn(queue)).start(next: { [weak self] list, _ in\n"
+              "                guard let self else {\n"
+              "                    return\n"
+              "                }\n"
+              "                self.myGramCatalog = list?.items ?? []\n"
+              "                if self._state != nil {\n"
+              "                    self.pushState()\n"
+              "                }\n"
+              "            }))\n"
+              "        }\n"
+              "        \n        self.loadMore()\n")
+          patch(p, "    deinit {\n        self.disposable.dispose()\n        self.cacheDisposable.dispose()\n        self.actionDisposable.dispose()\n    }\n",
+              "    deinit {\n        self.disposable.dispose()\n        self.cacheDisposable.dispose()\n        self.actionDisposable.dispose()\n        self.myGramDisposable.dispose()\n    }\n")
+          patch(p, "            gifts: self.gifts,\n            filteredGifts: effectiveGifts,\n            count: effectiveCount,\n",
+              "            gifts: self.myGramInject(self.gifts),\n            filteredGifts: self.myGramInject(effectiveGifts),\n            count: self.myGramCount(effectiveCount),\n")
+          s = open(p, encoding="utf-8").read()
+          s += r'''
+
+          extension ProfileGiftsContextImpl {
+              fileprivate func myGramItems() -> [ProfileGiftsContext.State.StarGift] {
+                  if self.peerId != self.account.peerId || self.collectionId != nil {
+                      return []
+                  }
+                  let catalog: [StarGift.Gift] = self.myGramCatalog.compactMap { item in
+                      if case let .generic(gift) = item {
+                          return gift
+                      }
+                      return nil
+                  }
+                  if catalog.isEmpty {
+                      return []
+                  }
+                  let owned = MyGramGiftsStore.shared.ownedGifts().filter { $0.showInMiniProfile }
+                  return owned.map { item -> ProfileGiftsContext.State.StarGift in
+                      var base: StarGift.Gift?
+                      if item.slug.hasPrefix("catalog:"), let catalogId = Int64(item.slug.dropFirst(8)) {
+                          base = catalog.first(where: { $0.id == catalogId })
+                      }
+                      if base == nil {
+                          let lowered = item.title.lowercased()
+                          base = catalog.first(where: { ($0.title ?? "").lowercased() == lowered })
+                      }
+                      let source = base ?? catalog[abs(item.number) % catalog.count]
+                      let gift = StarGift.Gift(id: source.id, title: item.title, file: source.file, price: item.starsValue, convertStars: item.starsValue, availability: source.availability, soldOut: nil, flags: [], upgradeStars: nil, releasedBy: nil, perUserLimit: nil, lockedUntilDate: nil, auctionSlug: nil, auctionGiftsPerRound: nil, auctionStartDate: nil, upgradeVariantsCount: nil, background: source.background)
+                      return ProfileGiftsContext.State.StarGift(
+                          gift: .generic(gift),
+                          reference: nil,
+                          fromPeer: nil,
+                          date: item.timestamp,
+                          text: item.messageText.isEmpty ? nil : item.messageText,
+                          entities: nil,
+                          nameHidden: true,
+                          savedToProfile: true,
+                          pinnedToTop: item.isPinned,
+                          convertStars: nil,
+                          canUpgrade: false,
+                          canExportDate: nil,
+                          upgradeStars: nil,
+                          transferStars: nil,
+                          canTransferDate: nil,
+                          canResaleDate: nil,
+                          collectionIds: nil,
+                          prepaidUpgradeHash: nil,
+                          upgradeSeparate: false,
+                          dropOriginalDetailsStars: nil,
+                          number: item.isUpgraded ? Int32(clamping: item.number) : nil,
+                          isRefunded: false,
+                          canCraftAt: nil
+                      )
+                  }
+              }
+
+              fileprivate func myGramInject(_ gifts: [ProfileGiftsContext.State.StarGift]) -> [ProfileGiftsContext.State.StarGift] {
+                  let extra = self.myGramItems()
+                  if extra.isEmpty {
+                      return gifts
+                  }
+                  return extra.filter { $0.pinnedToTop } + gifts.filter { $0.pinnedToTop } + extra.filter { !$0.pinnedToTop } + gifts.filter { !$0.pinnedToTop }
+              }
+
+              fileprivate func myGramCount(_ count: Int32?) -> Int32? {
+                  let extra = Int32(self.myGramItems().count)
+                  if extra == 0 {
+                      return count
+                  }
+                  return (count ?? 0) + extra
+              }
+          }
+          '''
+          open(p, "w", encoding="utf-8").write(s)
+          print("patched profile gifts list")
+
+          # 2) Show the "Gifts" tab in own profile even if there are no real gifts
+          patch("submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoData.swift",
+              "                        if let starGiftsCount = cachedData.starGiftsCount, starGiftsCount > 0 {\n                            availablePanes?.insert(.gifts, at: 1)\n",
+              "                        if (cachedData.starGiftsCount ?? 0) > 0 || !MyGramGiftsStore.shared.ownedGifts().isEmpty {\n                            availablePanes?.insert(.gifts, at: 1)\n")
+          EOF
+          grep -n "myGramInject" submodules/TelegramCore/Sources/TelegramEngine/Payments/StarGifts.swift | head -3
       - name: MyGram features (ads, similar, ID, screenshots, copy, fonts)
         run: |
           cd /Users/Shared/telegram-ios
