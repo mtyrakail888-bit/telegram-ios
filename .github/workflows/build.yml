@@ -1006,11 +1006,11 @@ jobs:
               s = s.replace(old, new)
 
           # 1) New row kinds: action button and gift row
-          patch("    case option\n}\n", "    case option\n    case action\n    case gift\n}\n")
+          patch("    case option\n}\n", "    case option\n    case giftAction\n    case gift\n}\n")
 
           # 2) How these rows look and what they do
           patch("        case .info:\n",
-          "        case .action:\n"
+          "        case .giftAction:\n"
           "            let action = key\n"
           "            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: self.title, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {\n"
           "                myGramGiftAction(action, arguments)\n"
@@ -1024,8 +1024,8 @@ jobs:
 
           # 3) Gifts section in the list
           patch("    return entries\n",
-          r'''    func action(_ section: Int32, _ id: Int32, _ title: String, _ key: String) {
-                  entries.append(MyGramEntry(kind: .action, sectionValue: section, id: id, title: title, key: key, text: "", flag: false, isNumber: false))
+          r'''    func giftAction(_ section: Int32, _ id: Int32, _ title: String, _ key: String) {
+                  entries.append(MyGramEntry(kind: .giftAction, sectionValue: section, id: id, title: title, key: key, text: "", flag: false, isNumber: false))
               }
               let gifts = MyGramGiftsStore.shared.ownedGifts()
               header(6, 60, "ДОБАВИТЬ ПОДАРОК (ВИДНО ТОЛЬКО ТЕБЕ)")
@@ -1034,10 +1034,10 @@ jobs:
               input(6, 63, "Номер", "MyGramGiftDraftNumber", true)
               input(6, 64, "Цена ⭐", "MyGramGiftDraftStars", true)
               input(6, 65, "От кого", "MyGramGiftDraftSender")
-              action(6, 66, "➕ Добавить подарок", "add")
-              action(6, 67, "🎲 Случайный из каталога Telegram", "random")
+              giftAction(6, 66, "➕ Добавить подарок", "add")
+              giftAction(6, 67, "🎲 Случайный из каталога Telegram", "random")
               if gifts.count >= 2 {
-                  action(6, 68, "🛠 Скрафтить 2 верхних подарка", "craft")
+                  giftAction(6, 68, "🛠 Скрафтить 2 верхних подарка", "craft")
               }
               info(6, 69, "Пустые поля заполнятся сами: «Подарок», 🎁, случайный номер, 100 ⭐, «Анонимно». Нажми на подарок ниже, чтобы улучшить, закрепить, продать или удалить. Продажа добавляет звёзды в поле «Звёзды» выше.")
               header(7, 70, "МОИ ПОДАРКИ (\(gifts.count))")
