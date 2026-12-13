@@ -395,18 +395,18 @@ s = s[:k] + r'''    func action(_ section: Int32, _ id: Int32, _ title: String, 
         entries.append(MyGramEntry(kind: .action, sectionValue: section, id: id, title: title, key: key, text: "", flag: false, isNumber: false))
     }
 
-    header(3, 30, "ОФОРМЛЕНИЕ (ВИДНО ТОЛЬКО ТЕБЕ)")
-    action(3, 31, "Фон профиля: фото, GIF или видео", "pickBackground")
+    header(8, 80, "ОФОРМЛЕНИЕ (ВИДНО ТОЛЬКО ТЕБЕ)")
+    action(8, 81, "Фон профиля: фото, GIF или видео", "pickBackground")
     if myGramCustomBackgroundPath() != nil {
-        action(3, 32, "Убрать фон профиля", "removeBackground")
+        action(8, 82, "Убрать фон профиля", "removeBackground")
     }
     if d.object(forKey: "MyGramEmojiStatusId") != nil {
-        action(3, 33, "Убрать эмодзи у ника", "removeEmojiStatus")
+        action(8, 83, "Убрать эмодзи у ника", "removeEmojiStatus")
     }
     if d.bool(forKey: "MyGramProfileStyleSet") {
-        action(3, 34, "Сбросить цвет профиля", "resetProfileStyle")
+        action(8, 84, "Сбросить цвет профиля", "resetProfileStyle")
     }
-    info(3, 35, "Работает, когда включён «Значок Premium». Эмодзи у ника: открой свой профиль и нажми на место рядом с именем или «Изменить статус». Цвет и фоновый эмодзи: Мой профиль → Изменить → Оформление → «Применить стиль». Всё это видишь только ты.")
+    info(8, 85, "Работает, когда включён «Значок Premium». Эмодзи у ника: открой свой профиль и нажми на место рядом с именем или «Изменить статус». Цвет и фоновый эмодзи: Мой профиль → Изменить → Оформление → «Применить стиль». Всё это видишь только ты.")
 ''' + s[k:]
 s += r'''
 
